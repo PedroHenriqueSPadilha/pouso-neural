@@ -5,16 +5,87 @@ import type { Trainer } from '../sim/trainer.ts';
 import { PAD_W } from '../sim/world.ts';
 import type { Gesture, Mood, Narration } from './narrator.ts';
 
-export const CANVAS_W = 1080;
-export const CANVAS_H = 1350;
-
 const FONT = '"Ubuntu Sans", "Inter", "Segoe UI", system-ui, sans-serif';
-const SCALE = 4.7; // pixels por metro
-const WORLD_X = (CANVAS_W - 200 * SCALE) / 2; // o mundo tem 200 m de largura
-const TALK_TOP = 100;
-const WORLD_TOP = 304;
-const GROUND_Y = 960;
-const PANEL_Y = 1000;
+
+export type Mode = 'portrait' | 'landscape';
+
+interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+// Onde cada parte fica na tela. Em pé (vídeo e celular) ou deitado (computador).
+interface Layout {
+  mode: Mode;
+  w: number;
+  h: number;
+  worldLeft: number;
+  worldRight: number;
+  worldTop: number;
+  worldBottom: number;
+  groundY: number;
+  scale: number; // pixels por metro
+  worldX: number; // onde começa o mundo de 200 m
+  rocketK: number; // tamanho do desenho do foguete
+  sidebarX?: number;
+  hud: { x: number; labelY: number; numY: number; chipsY: number; chipsAlign: 'left' | 'right'; chipsX: number };
+  bit: { x: number; y: number; s: number };
+  bubble: { left: number; right: number; cy: number };
+  chart: Box;
+  network: Box;
+}
+
+function portraitLayout(): Layout {
+  const scale = 4.7;
+  return {
+    mode: 'portrait',
+    w: 1080,
+    h: 1350,
+    worldLeft: 0,
+    worldRight: 1080,
+    worldTop: 304,
+    worldBottom: 1000,
+    groundY: 960,
+    scale,
+    worldX: (1080 - 200 * scale) / 2,
+    rocketK: 1,
+    hud: { x: 40, labelY: 34, numY: 86, chipsY: 30, chipsAlign: 'right', chipsX: 1040 },
+    bit: { x: 118, y: 212, s: 1 },
+    bubble: { left: 232, right: 1040, cy: 186 },
+    chart: { x: 40, y: 1020, w: 490, h: 310 },
+    network: { x: 550, y: 1020, w: 490, h: 310 },
+  };
+}
+
+// Deitado: o céu ocupa a largura que sobrar, e a coluna da direita tem o resto.
+function landscapeLayout(w: number): Layout {
+  const h = 1080;
+  const side = 680;
+  const sx0 = w - side;
+  const groundY = 1000;
+  const scale = Math.min((sx0 - 60) / 200, (groundY - 20) / 145);
+  return {
+    mode: 'landscape',
+    w,
+    h,
+    worldLeft: 0,
+    worldRight: sx0,
+    worldTop: 0,
+    worldBottom: h,
+    groundY,
+    scale,
+    worldX: (sx0 - 200 * scale) / 2,
+    rocketK: scale / 5,
+    sidebarX: sx0,
+    hud: { x: sx0 + 30, labelY: 52, numY: 108, chipsY: 132, chipsAlign: 'left', chipsX: sx0 + 30 },
+    bit: { x: sx0 + 100, y: 318, s: 1.15 },
+    bubble: { left: sx0 + 200, right: w - 30, cy: 292 },
+    chart: { x: sx0 + 30, y: 424, w: side - 60, h: 276 },
+    network: { x: sx0 + 30, y: 720, w: side - 60, h: 334 },
+  };
+}
 
 const C = {
   bg: '#15171c',
@@ -50,12 +121,6 @@ export interface Frame {
   ending?: Ending;
 }
 
-function sx(x: number): number {
-  return WORLD_X + x * SCALE;
-}
-function sy(y: number): number {
-  return GROUND_Y - y * SCALE;
-}
 function clamp01(v: number): number {
   return Math.min(1, Math.max(0, v));
 }
@@ -69,46 +134,87 @@ interface ArmPose {
 }
 
 export class Renderer {
+  private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
-  private readonly stars: [number, number, number][] = [];
-  private readonly hills: [number, number][][] = [];
+  private L: Layout = portraitLayout();
+  private k = 1; // pixels de tela por unidade do desenho
+  private stars: [number, number, number][] = [];
+  private hills: [number, number][][] = [];
   private tick = 0;
 
   constructor(canvas: HTMLCanvasElement) {
-    canvas.width = CANVAS_W;
-    canvas.height = CANVAS_H;
+    this.canvas = canvas;
     this.ctx = canvas.getContext('2d')!;
-    const rng = new Rng(2026);
-    for (let i = 0; i < 120; i++) {
-      this.stars.push([rng.range(0, CANVAS_W), rng.range(0, CANVAS_H), rng.range(0.8, 2.2)]);
+    this.setLayout('portrait');
+  }
+
+  get mode(): Mode {
+    return this.L.mode;
+  }
+
+  // Em pé: 1080 x 1350 fixo. Deitado: ocupa a janela inteira, com 1080 de altura lógica.
+  setLayout(mode: Mode, cssW = 0, cssH = 0, dpr = 1): void {
+    if (mode === 'portrait') {
+      this.L = portraitLayout();
+      this.k = 1;
+      this.canvas.width = 1080;
+      this.canvas.height = 1350;
+    } else {
+      const pxW = Math.round(cssW * dpr);
+      const pxH = Math.round(cssH * dpr);
+      this.k = pxH / 1080;
+      this.L = landscapeLayout(pxW / this.k);
+      this.canvas.width = pxW;
+      this.canvas.height = pxH;
     }
+    const rng = new Rng(2026);
+    this.stars = [];
+    const count = Math.round((this.L.w * this.L.h) / 12000);
+    for (let i = 0; i < count; i++) {
+      this.stars.push([rng.range(0, this.L.w), rng.range(0, this.L.h), rng.range(0.8, 2.2)]);
+    }
+    this.hills = [];
     for (const [base, amp] of [[150, 90], [70, 55]] as const) {
       const pts: [number, number][] = [];
       let h = rng.range(0.3, 0.7);
-      for (let x = 0; x <= CANVAS_W + 40; x += 40) {
+      for (let x = 0; x <= this.L.w + 40; x += 40) {
         h = Math.min(1, Math.max(0, h + rng.range(-0.25, 0.25)));
-        pts.push([x, GROUND_Y - base * 0.4 - h * amp]);
+        pts.push([x, this.L.groundY - base * 0.4 - h * amp]);
       }
       this.hills.push(pts);
     }
   }
 
+  private sx(x: number): number {
+    return this.L.worldX + x * this.L.scale;
+  }
+
+  private sy(y: number): number {
+    return this.L.groundY - y * this.L.scale;
+  }
+
   draw(t: Trainer, f: Frame = {}): void {
     this.tick++;
     const ctx = this.ctx;
+    const L = this.L;
+    ctx.setTransform(this.k, 0, 0, this.k, 0, 0);
     ctx.fillStyle = C.bg;
-    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    ctx.fillRect(0, 0, L.w, L.h);
     if (f.ending) {
       this.drawEnding(f.ending, f.say);
       return;
     }
     this.drawWorld(t, f.timelapse === true);
+    if (L.sidebarX !== undefined) {
+      ctx.fillStyle = C.border;
+      ctx.fillRect(L.sidebarX, 0, 2, L.h);
+    }
     this.drawHud(t, f.timelapse === true);
     this.drawChart(t, f.timelapse === true);
     this.drawNetwork(t.leader);
     if (f.say) {
-      this.drawBit(118, TALK_TOP + 112, 1, f.say);
-      this.drawBubble(232, CANVAS_W - 40, TALK_TOP + 86, f.say, 28);
+      this.drawBit(L.bit.x, L.bit.y, L.bit.s, f.say);
+      this.drawBubble(L.bubble.left, L.bubble.right, L.bubble.cy, f.say, 28);
     }
   }
 
@@ -127,34 +233,36 @@ export class Renderer {
 
   private drawSky(): void {
     const ctx = this.ctx;
-    const sky = ctx.createLinearGradient(0, WORLD_TOP, 0, GROUND_Y);
+    const L = this.L;
+    const sky = ctx.createLinearGradient(0, L.worldTop, 0, L.groundY);
     sky.addColorStop(0, '#10141c');
     sky.addColorStop(1, '#1b2130');
     ctx.fillStyle = sky;
-    ctx.fillRect(0, WORLD_TOP, CANVAS_W, GROUND_Y - WORLD_TOP);
-    this.drawStars(WORLD_TOP, GROUND_Y - 160, 0.28);
+    ctx.fillRect(L.worldLeft, L.worldTop, L.worldRight - L.worldLeft, L.groundY - L.worldTop);
+    this.drawStars(this.L.worldTop, this.L.groundY - 160, 0.28);
 
     ['#1d2330', '#232a38'].forEach((color, i) => {
       ctx.fillStyle = color;
       ctx.beginPath();
-      ctx.moveTo(0, GROUND_Y);
+      ctx.moveTo(0, L.groundY);
       for (const [x, y] of this.hills[i]) ctx.lineTo(x, y);
-      ctx.lineTo(CANVAS_W, GROUND_Y);
+      ctx.lineTo(L.worldRight, L.groundY);
       ctx.closePath();
       ctx.fill();
     });
 
     ctx.fillStyle = '#2b3140';
-    ctx.fillRect(0, GROUND_Y, CANVAS_W, PANEL_Y - GROUND_Y);
+    ctx.fillRect(L.worldLeft, L.groundY, L.worldRight - L.worldLeft, L.worldBottom - L.groundY);
     ctx.fillStyle = '#394052';
-    ctx.fillRect(0, GROUND_Y, CANVAS_W, 3);
+    ctx.fillRect(L.worldLeft, L.groundY, L.worldRight - L.worldLeft, 3);
   }
 
   private drawWorld(t: Trainer, timelapse: boolean): void {
     const ctx = this.ctx;
     ctx.save();
     ctx.beginPath();
-    ctx.rect(0, WORLD_TOP, CANVAS_W, PANEL_Y - WORLD_TOP);
+    const L = this.L;
+    ctx.rect(L.worldLeft, L.worldTop, L.worldRight - L.worldLeft, L.worldBottom - L.worldTop);
     ctx.clip();
     this.drawSky();
 
@@ -164,7 +272,7 @@ export class Renderer {
       return;
     }
 
-    this.drawPad(sx(t.scenario.padX), GROUND_Y);
+    this.drawPad(this.sx(t.scenario.padX), L.groundY);
 
     const byStatus = (s: Rocket['status']) => t.rockets.filter((r, i) => i !== 0 && r.status === s);
     for (const r of byStatus('crashed')) this.drawWreck(r, t.elapsed);
@@ -181,10 +289,11 @@ export class Renderer {
 
   private drawTimelapse(t: Trainer): void {
     const ctx = this.ctx;
-    const cx = CANVAS_W / 2;
-    const cy = (WORLD_TOP + GROUND_Y) / 2;
+    const L = this.L;
+    const cx = (L.worldLeft + L.worldRight) / 2;
+    const cy = (L.worldTop + L.groundY) / 2;
     ctx.fillStyle = 'rgba(21,23,28,0.55)';
-    ctx.fillRect(0, WORLD_TOP, CANVAS_W, PANEL_Y - WORLD_TOP);
+    ctx.fillRect(L.worldLeft, L.worldTop, L.worldRight - L.worldLeft, L.worldBottom - L.worldTop);
 
     ctx.fillStyle = C.card;
     ctx.strokeStyle = C.border;
@@ -217,7 +326,7 @@ export class Renderer {
     ctx.textAlign = 'left';
   }
 
-  private drawPad(cx: number, groundY: number, w = PAD_W * SCALE): void {
+  private drawPad(cx: number, groundY: number, w = PAD_W * this.L.scale): void {
     const ctx = this.ctx;
     const x = cx - w / 2;
     ctx.fillStyle = '#3a4152';
@@ -238,6 +347,7 @@ export class Renderer {
     ctx.globalAlpha = alpha;
     ctx.translate(px, py);
     ctx.rotate(angle);
+    ctx.scale(this.L.rocketK, this.L.rocketK);
 
     if (thrust > 0.05) {
       const flicker = 0.85 + 0.15 * Math.sin(this.tick * 1.7 + seed);
@@ -284,10 +394,10 @@ export class Renderer {
   }
 
   private drawRocket(r: Rocket, alpha: number, leader: boolean): void {
-    this.rocketShape(sx(r.x), sy(r.y), r.angle, r.status === 'flying' ? r.thrust : 0, alpha, r.x);
-    const tagY = sy(r.y) - 78;
-    if (r.status === 'landed') this.badge(sx(r.x), tagY + (leader ? -34 : 0));
-    if (leader) this.leaderTag(sx(r.x), tagY);
+    this.rocketShape(this.sx(r.x), this.sy(r.y), r.angle, r.status === 'flying' ? r.thrust : 0, alpha, r.x);
+    const tagY = this.sy(r.y) - 78 * this.L.rocketK;
+    if (r.status === 'landed') this.badge(this.sx(r.x), tagY + (leader ? -34 : 0));
+    if (leader) this.leaderTag(this.sx(r.x), tagY);
   }
 
   private badge(x: number, y: number): void {
@@ -326,8 +436,8 @@ export class Renderer {
   private drawWreck(r: Rocket, now: number): void {
     const ctx = this.ctx;
     const age = Math.max(0, now - r.endedAt);
-    const x = sx(r.x);
-    const y = Math.min(GROUND_Y, sy(r.y));
+    const x = this.sx(r.x);
+    const y = Math.min(this.L.groundY, this.sy(r.y));
 
     ctx.save();
     ctx.globalAlpha = 0.45;
@@ -368,14 +478,15 @@ export class Renderer {
 
   private drawHud(t: Trainer, timelapse: boolean): void {
     const ctx = this.ctx;
+    const hud = this.L.hud;
     ctx.textBaseline = 'alphabetic';
     ctx.textAlign = 'left';
     ctx.fillStyle = C.muted;
     ctx.font = `700 18px ${FONT}`;
-    ctx.fillText('GERAÇÃO', 40, 34);
+    ctx.fillText('GERAÇÃO', hud.x, hud.labelY);
     ctx.fillStyle = C.text;
     ctx.font = `800 52px ${FONT}`;
-    ctx.fillText(String(t.generation), 40, 86);
+    ctx.fillText(String(t.generation), hud.x, hud.numY);
 
     const flying = t.count('flying');
     const landed = t.count('landed');
@@ -386,30 +497,30 @@ export class Renderer {
       ['Pousaram', show(landed), C.green],
       ['Falharam', show(failed), C.red],
     ];
-    let x = CANVAS_W - 40;
     ctx.font = `700 23px ${FONT}`;
-    for (let i = chips.length - 1; i >= 0; i--) {
-      const [label, n, color] = chips[i];
-      const text = `${label}  ${n}`;
-      const w = ctx.measureText(text).width + 56;
-      x -= w;
+    const widths = chips.map(([label, n]) => ctx.measureText(`${label}  ${n}`).width + 56);
+    const total = widths.reduce((a, b) => a + b, 0) + 12 * (chips.length - 1);
+    let x = hud.chipsAlign === 'right' ? hud.chipsX - total : hud.chipsX;
+    chips.forEach(([label, n, color], i) => {
+      const w = widths[i];
+      const y = hud.chipsY;
       ctx.fillStyle = C.card;
       ctx.strokeStyle = C.border;
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.roundRect(x, 30, w, 52, 26);
+      ctx.roundRect(x, y, w, 52, 26);
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = color;
       ctx.beginPath();
-      ctx.arc(x + 25, 56, 7, 0, Math.PI * 2);
+      ctx.arc(x + 25, y + 26, 7, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = C.text;
       ctx.textBaseline = 'middle';
-      ctx.fillText(text, x + 41, 57);
+      ctx.fillText(`${label}  ${n}`, x + 41, y + 27);
       ctx.textBaseline = 'alphabetic';
-      x -= 12;
-    }
+      x += w + 12;
+    });
   }
 
   // ---------- o Bit ----------
@@ -719,10 +830,7 @@ export class Renderer {
 
   private drawChart(t: Trainer, timelapse: boolean): void {
     const ctx = this.ctx;
-    const x = 40;
-    const y = PANEL_Y + 20;
-    const w = 490;
-    const h = 310;
+    const { x, y, w, h } = this.L.chart;
     this.card(x, y, w, h, 'Pousos por geração');
 
     const left = x + 54;
@@ -781,15 +889,12 @@ export class Renderer {
 
   private drawNetwork(r: Rocket): void {
     const ctx = this.ctx;
-    const x = 550;
-    const y = PANEL_Y + 20;
-    const w = 490;
-    const h = 310;
+    const { x, y, w, h } = this.L.network;
     this.card(x, y, w, h, 'Cérebro do líder');
 
     const inX = x + 120;
-    const hidX = x + 270;
-    const outX = x + 390;
+    const outX = x + w - 100;
+    const hidX = inX + (outX - inX) * 0.555;
     const top = y + 72;
     const bottom = y + h - 22;
     const inY = (i: number) => top + ((bottom - top) * i) / (INPUTS - 1);
@@ -870,21 +975,21 @@ export class Renderer {
 
     // chão com a plataforma e os foguetes pousados
     ctx.fillStyle = '#232a38';
-    ctx.fillRect(0, 1268, CANVAS_W, CANVAS_H - 1268);
+    ctx.fillRect(0, 1268, this.L.w, this.L.h - 1268);
     ctx.fillStyle = '#394052';
-    ctx.fillRect(0, 1268, CANVAS_W, 3);
-    this.drawPad(CANVAS_W / 2, 1268, 260);
+    ctx.fillRect(0, 1268, this.L.w, 3);
+    this.drawPad(this.L.w / 2, 1268, 260);
     [-80, 0, 80].forEach((dx, i) => {
       fade(56 + i * 6, () => {
-        this.rocketShape(CANVAS_W / 2 + dx, 1268, 0, 0, 1, i);
-        this.badge(CANVAS_W / 2 + dx, 1190);
+        this.rocketShape(this.L.w / 2 + dx, 1268, 0, 0, 1, i);
+        this.badge(this.L.w / 2 + dx, 1190);
       });
     });
 
     if (say) {
       fade(0, () => {
         this.drawBit(170, 250, 1.5, say);
-        this.drawBubble(330, CANVAS_W - 40, 205, say, 30);
+        this.drawBubble(330, this.L.w - 40, 205, say, 30);
       });
     }
 
@@ -892,12 +997,12 @@ export class Renderer {
     fade(8, () => {
       ctx.fillStyle = '#ffffff';
       ctx.font = `800 104px ${FONT}`;
-      ctx.fillText('Pouso Neural', CANVAS_W / 2, 500);
+      ctx.fillText('Pouso Neural', this.L.w / 2, 500);
     });
     fade(14, () => {
       ctx.fillStyle = C.soft;
       ctx.font = `500 34px ${FONT}`;
-      ctx.fillText(`${e.total} foguetes aprenderam a pousar sozinhos.`, CANVAS_W / 2, 560);
+      ctx.fillText(`${e.total} foguetes aprenderam a pousar sozinhos.`, this.L.w / 2, 560);
     });
 
     const stats: [string, string, string][] = [
@@ -924,7 +1029,7 @@ export class Renderer {
       const chips = ['TypeScript', 'Canvas', 'Rede neural', 'Algoritmo genético'];
       ctx.font = `700 24px ${FONT}`;
       const widths = chips.map((c) => ctx.measureText(c).width + 44);
-      let x = (CANVAS_W - widths.reduce((a, b) => a + b, 0) - 14 * (chips.length - 1)) / 2;
+      let x = (this.L.w - widths.reduce((a, b) => a + b, 0) - 14 * (chips.length - 1)) / 2;
       chips.forEach((c, i) => {
         ctx.fillStyle = C.card;
         ctx.strokeStyle = C.border;

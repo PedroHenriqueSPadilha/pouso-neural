@@ -74,6 +74,33 @@ body.video .controles {
   display: none;
 }
 
+/* Computador: o canvas ocupa a janela e os controles flutuam sobre o chão. */
+body.paisagem {
+  display: block;
+  padding: 0;
+  overflow: hidden;
+}
+
+body.paisagem #tela {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  aspect-ratio: auto;
+  border-radius: 0;
+}
+
+body.paisagem .controles {
+  position: fixed;
+  left: 20px;
+  bottom: 14px;
+  padding: 8px 12px;
+  background: rgba(21, 23, 28, 0.9);
+  border: 1px solid #2d313a;
+  border-radius: 999px;
+}
+
 @media (max-width: 640px) {
   #tela {
     height: auto;

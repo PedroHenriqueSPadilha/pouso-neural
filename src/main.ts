@@ -72,7 +72,22 @@ async function startVideo(seed: number): Promise<void> {
   };
 }
 
+// Tela larga (computador): layout deitado, ocupando a janela inteira.
+// Tela estreita (celular): layout em pé, o mesmo do vídeo.
+function fitLayout(): void {
+  const wide = innerWidth >= 900 && innerWidth / innerHeight >= 1.15;
+  document.body.classList.toggle('paisagem', wide);
+  if (wide) renderer.setLayout('landscape', innerWidth, innerHeight, devicePixelRatio || 1);
+  else if (renderer.mode !== 'portrait') renderer.setLayout('portrait');
+}
+
 function startApp(seed: number): void {
+  fitLayout();
+  let resizeTimer = 0;
+  addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = window.setTimeout(fitLayout, 120);
+  });
   let trainer = new Trainer(seed);
   let speed = 1; // passos por quadro; 0 = turbo
   let pause = 0;
