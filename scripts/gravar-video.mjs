@@ -17,7 +17,8 @@ import { chromium } from 'playwright';
 const SEED = Number(process.env.SEED ?? 3);
 const OUT = process.env.OUT ?? 'video/pouso-neural.webm';
 const DIST = new URL('../dist/', import.meta.url).pathname;
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
+const VIDEO_DIR = new URL('../video/', import.meta.url).pathname;
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.jpg': 'image/jpeg' };
 
 function findFfmpeg() {
   if (process.env.FFMPEG) return process.env.FFMPEG;
@@ -35,7 +36,9 @@ function findFfmpeg() {
 const server = createServer(async (req, res) => {
   try {
     const path = decodeURIComponent(new URL(req.url ?? '/', 'http://x').pathname);
-    const file = join(DIST, path === '/' ? 'index.html' : path);
+    let file = join(DIST, path === '/' ? 'index.html' : path);
+    // Arquivos só da gravação (como a foto do autor) ficam em video/, fora do git.
+    if (!existsSync(file)) file = join(VIDEO_DIR, path);
     const body = await readFile(file);
     res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' });
     res.end(body);

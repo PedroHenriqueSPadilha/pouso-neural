@@ -1,5 +1,5 @@
 import type { Frame, Renderer } from '../render/draw.ts';
-import { Narrator } from '../render/narrator.ts';
+import { type Gesture, type Mood, Narrator } from '../render/narrator.ts';
 import type { Trainer } from '../sim/trainer.ts';
 
 // Roteiro do vídeo, quadro a quadro (30 por segundo).
@@ -12,6 +12,14 @@ interface Scene {
   n: Narrator;
 }
 
+type Line = [text: string, mood?: Mood, gesture?: Gesture];
+
+interface TalkOptions {
+  read?: number; // quadros de leitura depois de terminar de digitar
+  frame?: Omit<Frame, 'say'>;
+  steps?: number; // passos de simulação por quadro enquanto fala
+}
+
 function* frame(c: Scene, f: Omit<Frame, 'say'> = {}, steps = 0): Generator<void> {
   for (let k = 0; k < steps; k++) c.t.step();
   c.r.draw(c.t, { ...f, say: c.n.frame() });
@@ -20,18 +28,22 @@ function* frame(c: Scene, f: Omit<Frame, 'say'> = {}, steps = 0): Generator<void
 }
 
 // O Bit fala uma frase e espera ela ser lida.
-function* talk(c: Scene, text: string, readFrames: number, f: Omit<Frame, 'say'> = {}, steps = 0): Generator<void> {
-  c.n.say(text);
-  while (!c.n.read(readFrames)) yield* frame(c, f, steps);
+function* talk(c: Scene, [text, mood, gesture]: Line, o: TalkOptions = {}): Generator<void> {
+  c.n.say(text, mood, gesture);
+  while (!c.n.read(o.read ?? 45)) yield* frame(c, o.frame, o.steps ?? 0);
 }
 
 // Mostra uma geração voando enquanto o Bit comenta.
-function* play(c: Scene, steps: number, lines: string[], maxSeconds: number): Generator<void> {
+function* play(c: Scene, steps: number, lines: Line[], maxSeconds: number): Generator<void> {
   let next = 0;
-  c.n.say(lines[next++]);
+  const sayNext = () => {
+    const [text, mood, gesture] = lines[next++];
+    c.n.say(text, mood, gesture);
+  };
+  sayNext();
   const maxFrames = Math.round(maxSeconds * 30);
   for (let f = 0; c.t.running && f < maxFrames; f++) {
-    if (next < lines.length && c.n.read(45)) c.n.say(lines[next++]);
+    if (next < lines.length && c.n.read(45)) sayNext();
     yield* frame(c, {}, steps);
   }
   c.t.runToEnd();
@@ -41,8 +53,8 @@ function* play(c: Scene, steps: number, lines: string[], maxSeconds: number): Ge
 // Avança gerações sem mostrar o voo (cada geração começa num lugar diferente,
 // então mostrar os foguetes pareceria teletransporte). Para na primeira geração
 // que atende à condição e a restaura do começo, para ela ser mostrada igual.
-function* fastForward(c: Scene, text: string, wanted: (landed: number) => boolean, limit: number): Generator<void> {
-  c.n.say(text);
+function* fastForward(c: Scene, line: Line, wanted: (landed: number) => boolean, limit: number): Generator<void> {
+  c.n.say(...line);
   for (let skipped = 0; skipped < limit; skipped++) {
     const snap = c.t.snapshot();
     c.t.runToEnd();
@@ -57,45 +69,61 @@ function* fastForward(c: Scene, text: string, wanted: (landed: number) => boolea
   while (!c.n.read(40)) yield* frame(c, { timelapse: true });
 }
 
-export function* videoScript(t: Trainer, r: Renderer): Generator<void> {
+export function* videoScript(t: Trainer, r: Renderer, photo?: CanvasImageSource): Generator<void> {
   const c: Scene = { t, r, n: new Narrator() };
   const total = t.rockets.length;
   const landed = () => t.count('landed');
 
-  yield* talk(c, `Oi, eu sou o Bit! Aqui tem ${total} foguetes, e nenhum deles sabe pousar.`, 40);
-  yield* talk(c, 'A missão é descer devagar, em pé, em cima da plataforma laranja.', 40);
-  yield* talk(c, 'Cada foguete tem uma rede neural no lugar do cérebro, e ela começa com pesos aleatórios.', 45);
+  yield* talk(c, [`Oi, eu sou o Bit! Aqui tem ${total} foguetes, e nenhum deles sabe pousar.`, 'happy', 'wave'], { read: 40 });
+  yield* talk(c, ['A missão é descer devagar, em pé, em cima da plataforma laranja.', 'neutral', 'point'], { read: 40 });
+  yield* talk(c, ['Cada foguete tem uma rede neural no lugar do cérebro, e ela começa com pesos aleatórios.', 'thinking', 'explain']);
 
-  yield* play(c, 4, ['Geração 1. Valendo!', 'Sem treino nenhum, cada um faz uma coisa diferente.'], 9);
+  yield* play(c, 4, [
+    ['Geração 1. Valendo!', 'surprised', 'cheer'],
+    ['Sem treino nenhum, cada um faz uma coisa diferente.', 'thinking', 'think'],
+  ], 9);
+  const first = landed();
   yield* talk(
     c,
-    landed() === 0 ? 'Nenhum pousou. Normal: ninguém ensinou nada a eles.' : `Só ${landed()} pousou, e foi sorte. Ninguém ensinou nada a eles.`,
-    50, {}, REALTIME,
+    [first === 0 ? 'Nenhum pousou. Normal: ninguém ensinou nada a eles.' : `Só ${first} pousou, e foi sorte. Ninguém ensinou nada a eles.`, 'sad', 'shrug'],
+    { read: 50, steps: REALTIME },
   );
   t.finishGeneration();
 
-  yield* talk(c, 'Agora entra a evolução: cada tentativa ganha uma nota, e os melhores viram pais da próxima geração.', 55, { timelapse: true });
-  yield* fastForward(c, 'Vou acelerar. Cada barra no gráfico lá embaixo é uma geração inteira.', (n) => n >= 6, 400);
+  yield* talk(c, ['Agora entra a evolução: cada tentativa ganha uma nota, e os melhores viram pais da próxima geração.', 'neutral', 'explain'], {
+    read: 55,
+    frame: { timelapse: true },
+  });
+  yield* fastForward(c, ['Vou acelerar. Cada barra no gráfico lá embaixo é uma geração inteira.', 'happy', 'point'], (n) => n >= 6, 400);
 
-  yield* play(c, 4, [`Geração ${t.generation}. Olha aí os primeiros pousos chegando!`], 8);
-  yield* talk(c, `${landed()} de ${total} pousaram. Pouco, mas eles descobriram sozinhos que precisam frear.`, 55, {}, REALTIME);
+  yield* play(c, 4, [[`Geração ${t.generation}. Olha aí os primeiros pousos chegando!`, 'surprised', 'point']], 8);
+  yield* talk(c, [`${landed()} de ${total} pousaram. Pouco, mas eles descobriram sozinhos que precisam frear.`, 'happy', 'explain'], {
+    read: 55,
+    steps: REALTIME,
+  });
   t.finishGeneration();
 
   yield* fastForward(
     c,
-    'Detalhe: a plataforma muda de lugar a cada geração. Não dá para decorar o caminho, tem que aprender a pousar.',
+    ['Detalhe: a plataforma muda de lugar a cada geração. Não dá para decorar o caminho, tem que aprender a pousar.', 'thinking', 'explain'],
     (n) => n >= total * 0.7,
     600,
   );
 
-  yield* play(c, REALTIME, [`Geração ${t.generation}. Agora repara como eles descem.`, 'Freiam lá no alto, se alinham com a plataforma e tocam devagar.'], 16);
-  yield* talk(c, `${landed()} de ${total} na plataforma! E não existe nenhuma regra de pouso no código.`, 60, {}, REALTIME);
-
-  yield* talk(c, 'Quer ver ao vivo? O link está no post. Até a próxima!', 75, {
-    overlay: {
-      title: 'Pouso Neural',
-      lines: ['Rede neural + algoritmo genético', 'TypeScript e Canvas, sem biblioteca de IA'],
-      small: 'Pedro Henrique',
-    },
+  yield* play(c, REALTIME, [
+    [`Geração ${t.generation}. Agora repara como eles descem.`, 'neutral', 'point'],
+    ['Freiam lá no alto, se alinham com a plataforma e tocam devagar.', 'happy', 'explain'],
+  ], 16);
+  const last = landed();
+  yield* talk(c, [`${last} de ${total} na plataforma! E não existe nenhuma regra de pouso no código.`, 'happy', 'cheer'], {
+    read: 60,
+    steps: REALTIME,
   });
+
+  // Tela final.
+  c.n.say('Gostou? Testa ao vivo, o link está no post. Até a próxima!', 'happy', 'wave');
+  const generations = t.generation;
+  for (let k = 0; k < 170; k++) {
+    yield* frame(c, { ending: { k, generations, firstLanded: first, lastLanded: last, total, photo } });
+  }
 }

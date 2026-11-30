@@ -1,17 +1,26 @@
-// O Bit fala digitando: o texto aparece letra a letra.
+// O Bit fala digitando: o texto aparece letra a letra, com cara e gesto de cada fala.
+export type Mood = 'neutral' | 'happy' | 'sad' | 'surprised' | 'thinking';
+export type Gesture = 'explain' | 'wave' | 'point' | 'cheer' | 'shrug' | 'think';
+
 export interface Narration {
   text: string;
   shown: number; // quantas letras já apareceram
+  mood: Mood;
+  gesture: Gesture;
 }
 
 const LETTERS_PER_FRAME = 1.8;
 
 export class Narrator {
   text = '';
+  mood: Mood = 'neutral';
+  gesture: Gesture = 'explain';
   private typed = 0;
   private waited = 0;
 
-  say(text: string): void {
+  say(text: string, mood: Mood = 'neutral', gesture: Gesture = 'explain'): void {
+    this.mood = mood;
+    this.gesture = gesture;
     if (text === this.text) return;
     this.text = text;
     this.typed = 0;
@@ -34,6 +43,6 @@ export class Narrator {
   }
 
   frame(): Narration {
-    return { text: this.text, shown: Math.floor(this.typed) };
+    return { text: this.text, shown: Math.floor(this.typed), mood: this.mood, gesture: this.gesture };
   }
 }

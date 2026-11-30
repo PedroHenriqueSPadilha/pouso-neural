@@ -1,6 +1,6 @@
 import './style.css';
 import { Renderer } from './render/draw.ts';
-import { Narrator } from './render/narrator.ts';
+import { type Gesture, type Mood, Narrator } from './render/narrator.ts';
 import { Trainer } from './sim/trainer.ts';
 import { videoScript } from './video/director.ts';
 
@@ -26,22 +26,26 @@ function newSeed(): number {
   return Math.floor(Math.random() * 1_000_000);
 }
 
-function resultLine(t: Trainer): string {
+function resultLine(t: Trainer): [string, Mood, Gesture] {
   const n = t.count('landed');
   const total = t.rockets.length;
   const rate = n / total;
-  if (n === 0) return `Geração ${t.generation}: nenhum pousou. Os menos piores vão ter filhos mesmo assim.`;
-  if (rate < 0.3) return `${n} de ${total} pousaram. Os melhores passam os pesos adiante, com pequenas mutações.`;
-  if (rate < 0.7) return `${n} de ${total} pousaram! A evolução está funcionando.`;
-  return `${n} de ${total} pousaram! Ninguém programou isso: eles aprenderam.`;
+  if (n === 0) return [`Geração ${t.generation}: nenhum pousou. Os menos piores vão ter filhos mesmo assim.`, 'sad', 'shrug'];
+  if (rate < 0.3) return [`${n} de ${total} pousaram. Os melhores passam os pesos adiante, com pequenas mutações.`, 'happy', 'explain'];
+  if (rate < 0.7) return [`${n} de ${total} pousaram! A evolução está funcionando.`, 'happy', 'point'];
+  return [`${n} de ${total} pousaram! Ninguém programou isso: eles aprenderam.`, 'happy', 'cheer'];
 }
 
 // Modo de gravação: o script de vídeo pede um quadro de cada vez.
 async function startVideo(seed: number): Promise<void> {
   document.body.classList.add('video');
   await document.fonts.load(`600 27px "Ubuntu Sans"`).catch(() => undefined);
+  // A foto do autor só existe na máquina de quem grava (pasta video/, fora do git).
+  const photo = new Image();
+  photo.src = 'autor.jpg';
+  const hasPhoto = await photo.decode().then(() => true, () => false);
   const trainer = new Trainer(seed);
-  const script = videoScript(trainer, renderer);
+  const script = videoScript(trainer, renderer, hasPhoto ? photo : undefined);
   window.__video = {
     frame() {
       if (script.next().done) return null;
@@ -56,6 +60,7 @@ function startApp(seed: number): void {
   let pause = 0;
   let shownGen = 0;
   let tip = 0;
+  let frameCount = 0;
   const bit = new Narrator();
   const seedLabel = document.querySelector<HTMLSpanElement>('#semente')!;
   seedLabel.textContent = String(seed);
@@ -76,18 +81,18 @@ function startApp(seed: number): void {
 
   const narrate = () => {
     if (speed === 0) {
-      bit.say('Modo turbo: uma geração inteira a cada quadro. Acompanha o gráfico lá embaixo!');
+      bit.say('Modo turbo: uma geração inteira a cada quadro. Acompanha o gráfico lá embaixo!', 'happy', 'point');
     } else if (!trainer.running) {
-      bit.say(resultLine(trainer));
+      bit.say(...resultLine(trainer));
     } else if (trainer.generation !== shownGen) {
       shownGen = trainer.generation;
-      bit.say(
-        trainer.generation === 1
-          ? `Oi, eu sou o Bit! Estes ${trainer.rockets.length} foguetes vão aprender a pousar sozinhos. Geração 1, valendo!`
-          : `Geração ${trainer.generation}. Valendo!`,
-      );
+      if (trainer.generation === 1) {
+        bit.say(`Oi, eu sou o Bit! Estes ${trainer.rockets.length} foguetes vão aprender a pousar sozinhos. Geração 1, valendo!`, 'happy', 'wave');
+      } else {
+        bit.say(`Geração ${trainer.generation}. Valendo!`, 'surprised', 'point');
+      }
     } else if (bit.read(90)) {
-      bit.say(TIPS[tip++ % TIPS.length]);
+      bit.say(TIPS[tip++ % TIPS.length], 'neutral', 'explain');
     }
   };
 
@@ -109,7 +114,8 @@ function startApp(seed: number): void {
         trainer.finishGeneration();
       }
     }
-    bit.tick();
+    // O Bit foi calibrado para 30 quadros por segundo (o do vídeo); a tela roda a 60.
+    if (++frameCount % 2 === 0) bit.tick();
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);

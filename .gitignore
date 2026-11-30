@@ -2,3 +2,4 @@ node_modules
 dist
 video/*.webm
 video/*.mp4
+video/*.jpg

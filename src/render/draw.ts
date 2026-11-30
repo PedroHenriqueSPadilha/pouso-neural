@@ -3,17 +3,16 @@ import { Rng } from '../sim/rng.ts';
 import type { Rocket } from '../sim/rocket.ts';
 import type { Trainer } from '../sim/trainer.ts';
 import { PAD_W } from '../sim/world.ts';
-import type { Narration } from './narrator.ts';
+import type { Gesture, Mood, Narration } from './narrator.ts';
 
 export const CANVAS_W = 1080;
 export const CANVAS_H = 1350;
 
 const FONT = '"Ubuntu Sans", "Inter", "Segoe UI", system-ui, sans-serif';
-const SCALE = 5; // pixels por metro
-const WORLD_X = 40; // margem: o mundo tem 200 m = 1000 px
-const TALK_TOP = 116;
-const TALK_H = 126;
-const WORLD_TOP = 252;
+const SCALE = 4.7; // pixels por metro
+const WORLD_X = (CANVAS_W - 200 * SCALE) / 2; // o mundo tem 200 m de largura
+const TALK_TOP = 100;
+const WORLD_TOP = 304;
 const GROUND_Y = 960;
 const PANEL_Y = 1000;
 
@@ -23,24 +22,32 @@ const C = {
   border: '#2d313a',
   text: '#eef0f3',
   muted: '#8a919c',
+  soft: '#c9ced6',
   orange: '#e4572e',
   green: '#61c554',
   red: '#ed6a5e',
   blue: '#6c9bd2',
   flame: '#f4a259',
   flameCore: '#ffd166',
+  robot: '#eef0f3',
+  robotShade: '#cfd4db',
+  robotDark: '#2d313a',
 };
 
-export interface Overlay {
-  title: string;
-  lines: string[];
-  small?: string;
+// Tela final do vídeo.
+export interface Ending {
+  k: number; // quadros desde o começo da tela final
+  generations: number;
+  firstLanded: number;
+  lastLanded: number;
+  total: number;
+  photo?: CanvasImageSource;
 }
 
 export interface Frame {
   say?: Narration;
-  overlay?: Overlay;
   timelapse?: boolean; // gerações passando rápido: mostra só o contador
+  ending?: Ending;
 }
 
 function sx(x: number): number {
@@ -48,6 +55,17 @@ function sx(x: number): number {
 }
 function sy(y: number): number {
   return GROUND_Y - y * SCALE;
+}
+function clamp01(v: number): number {
+  return Math.min(1, Math.max(0, v));
+}
+function easeOut(v: number): number {
+  return 1 - (1 - v) ** 3;
+}
+
+interface ArmPose {
+  sh: number; // ângulo do ombro: 0 = braço para baixo, positivo = para fora
+  el: number; // dobra do cotovelo, somada ao ombro
 }
 
 export class Renderer {
@@ -61,8 +79,8 @@ export class Renderer {
     canvas.height = CANVAS_H;
     this.ctx = canvas.getContext('2d')!;
     const rng = new Rng(2026);
-    for (let i = 0; i < 90; i++) {
-      this.stars.push([rng.range(0, CANVAS_W), rng.range(WORLD_TOP, GROUND_Y - 160), rng.range(0.8, 2.2)]);
+    for (let i = 0; i < 120; i++) {
+      this.stars.push([rng.range(0, CANVAS_W), rng.range(0, CANVAS_H), rng.range(0.8, 2.2)]);
     }
     for (const [base, amp] of [[150, 90], [70, 55]] as const) {
       const pts: [number, number][] = [];
@@ -80,15 +98,32 @@ export class Renderer {
     const ctx = this.ctx;
     ctx.fillStyle = C.bg;
     ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    if (f.ending) {
+      this.drawEnding(f.ending, f.say);
+      return;
+    }
     this.drawWorld(t, f.timelapse === true);
     this.drawHud(t, f.timelapse === true);
     this.drawChart(t, f.timelapse === true);
     this.drawNetwork(t.leader);
-    if (f.overlay) this.drawOverlay(f.overlay);
-    if (f.say) this.drawTalk(f.say);
+    if (f.say) {
+      this.drawBit(118, TALK_TOP + 112, 1, f.say);
+      this.drawBubble(232, CANVAS_W - 40, TALK_TOP + 86, f.say, 28);
+    }
   }
 
   // ---------- mundo ----------
+
+  private drawStars(top: number, bottom: number, alpha: number): void {
+    const ctx = this.ctx;
+    ctx.fillStyle = `rgba(255,255,255,${alpha})`;
+    for (const [x, y, r] of this.stars) {
+      if (y < top || y > bottom) continue;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
 
   private drawSky(): void {
     const ctx = this.ctx;
@@ -97,13 +132,7 @@ export class Renderer {
     sky.addColorStop(1, '#1b2130');
     ctx.fillStyle = sky;
     ctx.fillRect(0, WORLD_TOP, CANVAS_W, GROUND_Y - WORLD_TOP);
-
-    ctx.fillStyle = 'rgba(255,255,255,0.28)';
-    for (const [x, y, r] of this.stars) {
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.fill();
-    }
+    this.drawStars(WORLD_TOP, GROUND_Y - 160, 0.28);
 
     ['#1d2330', '#232a38'].forEach((color, i) => {
       ctx.fillStyle = color;
@@ -135,7 +164,7 @@ export class Renderer {
       return;
     }
 
-    this.drawPad(t.scenario.padX);
+    this.drawPad(sx(t.scenario.padX), GROUND_Y);
 
     const byStatus = (s: Rocket['status']) => t.rockets.filter((r, i) => i !== 0 && r.status === s);
     for (const r of byStatus('crashed')) this.drawWreck(r, t.elapsed);
@@ -161,61 +190,58 @@ export class Renderer {
     ctx.strokeStyle = C.border;
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.roundRect(cx - 300, cy - 170, 600, 320, 28);
+    ctx.roundRect(cx - 300, cy - 160, 600, 300, 28);
     ctx.fill();
     ctx.stroke();
 
     ctx.textAlign = 'center';
     ctx.fillStyle = C.orange;
     ctx.font = `800 22px ${FONT}`;
-    ctx.fillText('A C E L E R A N D O', cx, cy - 105);
-
-    // ícone de avanço rápido
+    ctx.fillText('A C E L E R A N D O', cx, cy - 95);
     for (const dx of [-26, 4]) {
       ctx.beginPath();
-      ctx.moveTo(cx + dx, cy - 85);
-      ctx.lineTo(cx + dx + 26, cy - 68);
-      ctx.lineTo(cx + dx, cy - 51);
+      ctx.moveTo(cx + dx, cy - 75);
+      ctx.lineTo(cx + dx + 26, cy - 58);
+      ctx.lineTo(cx + dx, cy - 41);
       ctx.closePath();
       ctx.fill();
     }
 
     ctx.fillStyle = '#ffffff';
     ctx.font = `800 92px ${FONT}`;
-    ctx.fillText(`Geração ${t.generation}`, cx, cy + 50);
+    ctx.fillText(`Geração ${t.generation}`, cx, cy + 55);
     const last = t.history[t.history.length - 1];
-    ctx.fillStyle = '#c9ced6';
+    ctx.fillStyle = C.soft;
     ctx.font = `500 28px ${FONT}`;
-    const msg = last ? `Na geração anterior, ${last.landed} de ${t.rockets.length} pousaram.` : '';
-    ctx.fillText(msg, cx, cy + 108);
+    if (last) ctx.fillText(`Na geração anterior, ${last.landed} de ${t.rockets.length} pousaram.`, cx, cy + 108);
     ctx.textAlign = 'left';
   }
 
-  private drawPad(padX: number): void {
+  private drawPad(cx: number, groundY: number, w = PAD_W * SCALE): void {
     const ctx = this.ctx;
-    const x = sx(padX - PAD_W / 2);
-    const w = PAD_W * SCALE;
+    const x = cx - w / 2;
     ctx.fillStyle = '#3a4152';
-    ctx.fillRect(x - 6, GROUND_Y - 2, w + 12, 16);
+    ctx.fillRect(x - 6, groundY - 2, w + 12, 16);
     ctx.fillStyle = C.orange;
-    ctx.fillRect(x, GROUND_Y - 6, w, 10);
+    ctx.fillRect(x, groundY - 6, w, 10);
     ctx.fillStyle = '#ffffff';
-    for (let i = 1; i < 6; i++) ctx.fillRect(x + (w * i) / 6 - 6, GROUND_Y - 4, 12, 3);
+    for (let i = 1; i < 6; i++) ctx.fillRect(x + (w * i) / 6 - 6, groundY - 4, 12, 3);
     ctx.fillStyle = C.green;
-    ctx.fillRect(x - 4, GROUND_Y - 14, 6, 8);
-    ctx.fillRect(x + w - 2, GROUND_Y - 14, 6, 8);
+    ctx.fillRect(x - 4, groundY - 14, 6, 8);
+    ctx.fillRect(x + w - 2, groundY - 14, 6, 8);
   }
 
-  private drawRocket(r: Rocket, alpha: number, leader: boolean): void {
+  // Desenha o foguete com a base em (px, py).
+  private rocketShape(px: number, py: number, angle: number, thrust: number, alpha: number, seed: number): void {
     const ctx = this.ctx;
     ctx.save();
     ctx.globalAlpha = alpha;
-    ctx.translate(sx(r.x), sy(r.y));
-    ctx.rotate(r.angle);
+    ctx.translate(px, py);
+    ctx.rotate(angle);
 
-    if (r.thrust > 0.05 && r.status === 'flying') {
-      const flicker = 0.85 + 0.15 * Math.sin(this.tick * 1.7 + r.x);
-      const len = (12 + r.thrust * 36) * flicker;
+    if (thrust > 0.05) {
+      const flicker = 0.85 + 0.15 * Math.sin(this.tick * 1.7 + seed);
+      const len = (12 + thrust * 36) * flicker;
       ctx.fillStyle = C.flame;
       ctx.beginPath();
       ctx.moveTo(-7, -8);
@@ -255,25 +281,30 @@ export class Renderer {
     ctx.fillStyle = '#2d313a';
     ctx.fillRect(-8, -25, 16, 4);
     ctx.restore();
+  }
 
+  private drawRocket(r: Rocket, alpha: number, leader: boolean): void {
+    this.rocketShape(sx(r.x), sy(r.y), r.angle, r.status === 'flying' ? r.thrust : 0, alpha, r.x);
     const tagY = sy(r.y) - 78;
-    if (r.status === 'landed') this.badge(sx(r.x), tagY + (leader ? -34 : 0), C.green, '✓');
+    if (r.status === 'landed') this.badge(sx(r.x), tagY + (leader ? -34 : 0));
     if (leader) this.leaderTag(sx(r.x), tagY);
   }
 
-  private badge(x: number, y: number, color: string, mark: string): void {
+  private badge(x: number, y: number): void {
     const ctx = this.ctx;
-    ctx.fillStyle = color;
+    ctx.fillStyle = C.green;
     ctx.beginPath();
     ctx.arc(x, y, 12, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.font = `700 16px ${FONT}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(mark, x, y + 1);
-    ctx.textBaseline = 'alphabetic';
-    ctx.textAlign = 'left';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x - 5, y);
+    ctx.lineTo(x - 1, y + 4);
+    ctx.lineTo(x + 5, y - 4);
+    ctx.stroke();
+    ctx.lineCap = 'butt';
   }
 
   private leaderTag(x: number, y: number): void {
@@ -340,11 +371,11 @@ export class Renderer {
     ctx.textBaseline = 'alphabetic';
     ctx.textAlign = 'left';
     ctx.fillStyle = C.muted;
-    ctx.font = `700 19px ${FONT}`;
-    ctx.fillText('GERAÇÃO', 40, 38);
+    ctx.font = `700 18px ${FONT}`;
+    ctx.fillText('GERAÇÃO', 40, 34);
     ctx.fillStyle = C.text;
-    ctx.font = `800 56px ${FONT}`;
-    ctx.fillText(String(t.generation), 40, 94);
+    ctx.font = `800 52px ${FONT}`;
+    ctx.fillText(String(t.generation), 40, 86);
 
     const flying = t.count('flying');
     const landed = t.count('landed');
@@ -366,54 +397,51 @@ export class Renderer {
       ctx.strokeStyle = C.border;
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.roundRect(x, 36, w, 54, 27);
+      ctx.roundRect(x, 30, w, 52, 26);
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = color;
       ctx.beginPath();
-      ctx.arc(x + 25, 63, 7, 0, Math.PI * 2);
+      ctx.arc(x + 25, 56, 7, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = C.text;
       ctx.textBaseline = 'middle';
-      ctx.fillText(text, x + 41, 64);
+      ctx.fillText(text, x + 41, 57);
       ctx.textBaseline = 'alphabetic';
       x -= 12;
     }
   }
 
-  // ---------- o Bit, mascote que explica ----------
+  // ---------- o Bit ----------
 
-  private drawTalk(n: Narration): void {
+  private drawBubble(left: number, right: number, cy: number, n: Narration, size: number): void {
     const ctx = this.ctx;
-    const talking = n.shown < n.text.length;
-    this.drawMascot(96, TALK_TOP + TALK_H / 2 + 2, talking);
+    ctx.font = `600 ${size}px ${FONT}`;
+    const pad = 28;
+    const lines = this.wrap(n.text, right - left - pad * 2);
+    const lineH = Math.round(size * 1.3);
+    const h = Math.max(96, lines.length * lineH + 40);
+    const top = cy - h / 2;
 
-    const bx = 176;
-    const by = TALK_TOP + 6;
-    const bw = CANVAS_W - 40 - bx;
-    const bh = TALK_H - 12;
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.roundRect(bx, by, bw, bh, 22);
+    ctx.roundRect(left, top, right - left, h, 24);
     ctx.fill();
     ctx.beginPath();
-    ctx.moveTo(bx + 2, by + bh / 2 - 14);
-    ctx.lineTo(bx - 18, by + bh / 2 + 4);
-    ctx.lineTo(bx + 2, by + bh / 2 + 14);
+    ctx.moveTo(left + 2, cy - 14);
+    ctx.lineTo(left - 20, cy + 6);
+    ctx.lineTo(left + 2, cy + 16);
     ctx.closePath();
     ctx.fill();
 
     // Quebra o texto inteiro antes de cortar, para as linhas não pularem enquanto digita.
-    ctx.font = `600 27px ${FONT}`;
-    const lines = this.wrap(n.text, bw - 56);
-    const lineH = 35;
     let remaining = n.shown;
-    let y = by + bh / 2 - ((lines.length - 1) * lineH) / 2;
+    let y = cy - ((lines.length - 1) * lineH) / 2;
     ctx.fillStyle = C.bg;
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
     for (const line of lines) {
-      ctx.fillText(line.slice(0, Math.max(0, remaining)), bx + 28, y + 1);
+      ctx.fillText(line.slice(0, Math.max(0, remaining)), left + pad, y + 1);
       remaining -= line.length + 1;
       y += lineH;
     }
@@ -436,70 +464,244 @@ export class Renderer {
     return lines;
   }
 
-  private drawMascot(cx: number, cy: number, talking: boolean): void {
-    const ctx = this.ctx;
-    const y = cy + Math.sin(this.tick * 0.12) * 3;
-    const sway = Math.sin(this.tick * 0.2) * 3;
+  private armPoses(gesture: Gesture, talking: boolean): [ArmPose, ArmPose] {
+    const T = this.tick;
+    const idle = (p: number): ArmPose => ({ sh: 0.3 + 0.06 * Math.sin(T * 0.08 + p), el: 0.25 });
+    switch (gesture) {
+      case 'wave':
+        return [idle(0), { sh: 2.25, el: 0.1 + 0.5 * Math.sin(T * 0.45) }];
+      case 'point':
+        return [idle(0), { sh: 1.45 + 0.05 * Math.sin(T * 0.2), el: 0.1 }];
+      case 'cheer':
+        return [
+          { sh: 2.65 + 0.2 * Math.sin(T * 0.4), el: 0.25 },
+          { sh: 2.65 + 0.2 * Math.sin(T * 0.4 + 1.5), el: 0.25 },
+        ];
+      case 'shrug':
+        return [{ sh: 0.85, el: 1.55 }, { sh: 0.85, el: 1.55 }];
+      case 'think':
+        return [idle(0), { sh: 0.35, el: 2.55 }];
+      default:
+        if (!talking) return [idle(0), idle(2)];
+        return [
+          { sh: 0.5 + 0.3 * Math.sin(T * 0.22), el: 1.0 + 0.35 * Math.sin(T * 0.22 + 1) },
+          { sh: 0.6 + 0.3 * Math.sin(T * 0.22 + 2.4), el: 1.1 + 0.35 * Math.sin(T * 0.25) },
+        ];
+    }
+  }
 
-    // antena
+  private drawArm(side: number, p: ArmPose): void {
+    const ctx = this.ctx;
+    const x1 = side * 25;
+    const y1 = 6;
+    const x2 = x1 + side * Math.sin(p.sh) * 20;
+    const y2 = y1 + Math.cos(p.sh) * 20;
+    const a = p.sh + p.el;
+    const x3 = x2 + side * Math.sin(a) * 18;
+    const y3 = y2 + Math.cos(a) * 18;
+    ctx.strokeStyle = C.robotShade;
+    ctx.lineWidth = 9;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.lineTo(x3, y3);
+    ctx.stroke();
+    ctx.lineCap = 'butt';
+    ctx.fillStyle = C.robot;
+    ctx.beginPath();
+    ctx.arc(x3, y3, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = C.robotShade;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+
+  private drawEyes(mood: Mood): void {
+    const ctx = this.ctx;
+    const blink = this.tick % 120 < 5 && (mood === 'neutral' || mood === 'thinking');
+    ctx.fillStyle = C.orange;
+    ctx.strokeStyle = C.orange;
+    ctx.lineWidth = 4.5;
+    ctx.lineCap = 'round';
+    for (const ex of [-14, 14]) {
+      ctx.beginPath();
+      if (blink) {
+        ctx.roundRect(ex - 7, -40, 14, 3.5, 2);
+        ctx.fill();
+      } else if (mood === 'happy') {
+        ctx.arc(ex, -35, 7, Math.PI * 1.1, Math.PI * 1.9);
+        ctx.stroke();
+      } else if (mood === 'sad') {
+        ctx.roundRect(ex - 6, -42, 12, 9, 4);
+        ctx.fill();
+        ctx.strokeStyle = '#15171c';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(ex - 8, ex < 0 ? -44 : -47);
+        ctx.lineTo(ex + 8, ex < 0 ? -47 : -44);
+        ctx.stroke();
+        ctx.strokeStyle = C.orange;
+        ctx.lineWidth = 4.5;
+      } else if (mood === 'surprised') {
+        ctx.arc(ex, -38, 8.5, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (mood === 'thinking') {
+        ctx.roundRect(ex - 3, -50, 11, 14, 5);
+        ctx.fill();
+      } else {
+        ctx.roundRect(ex - 6, -47, 12, 17, 6);
+        ctx.fill();
+      }
+      if (!blink && mood !== 'happy') {
+        ctx.fillStyle = 'rgba(255,255,255,0.85)';
+        ctx.beginPath();
+        ctx.arc(ex + 2.5, mood === 'thinking' ? -46 : -42, 2.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = C.orange;
+      }
+    }
+    ctx.lineCap = 'butt';
+  }
+
+  private drawMouth(mood: Mood, talking: boolean): void {
+    const ctx = this.ctx;
+    ctx.fillStyle = C.robotDark;
+    ctx.strokeStyle = C.robotDark;
+    ctx.lineWidth = 3.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    if (talking) {
+      const open = 4 + Math.abs(Math.sin(this.tick * 0.55)) * 8;
+      ctx.roundRect(-9, -15 - open / 2, 18, open, 4);
+      ctx.fill();
+    } else if (mood === 'happy') {
+      ctx.arc(0, -19, 8, Math.PI * 0.15, Math.PI * 0.85);
+      ctx.stroke();
+    } else if (mood === 'sad') {
+      ctx.arc(0, -8, 7, Math.PI * 1.2, Math.PI * 1.8);
+      ctx.stroke();
+    } else if (mood === 'surprised') {
+      ctx.arc(0, -15, 5, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.roundRect(-7, -16, 14, 3.5, 2);
+      ctx.fill();
+    }
+    ctx.lineCap = 'butt';
+  }
+
+  // O Bit: robozinho que flutua com um propulsor e explica o treino.
+  private drawBit(cx: number, cy: number, scale: number, n: Narration): void {
+    const ctx = this.ctx;
+    const T = this.tick;
+    const talking = n.shown < n.text.length;
+    const g = n.gesture;
+    const jump = g === 'cheer' ? -Math.abs(Math.sin(T * 0.22)) * 16 : 0;
+    const tilt = g === 'shrug' ? 0.14 : g === 'think' ? -0.12 : n.mood === 'surprised' ? -0.05 : Math.sin(T * 0.07) * 0.05;
+
+    ctx.save();
+    ctx.translate(cx, cy + Math.sin(T * 0.12) * 4 + jump);
+    ctx.scale(scale, scale);
+    ctx.rotate(tilt * 0.4);
+
+    // propulsor
+    const fl = 16 + Math.abs(Math.sin(T * 0.9)) * 9 + (g === 'cheer' ? 8 : 0);
+    ctx.fillStyle = C.flame;
+    ctx.beginPath();
+    ctx.moveTo(-9, 46);
+    ctx.lineTo(9, 46);
+    ctx.lineTo(0, 46 + fl);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = C.flameCore;
+    ctx.beginPath();
+    ctx.moveTo(-4.5, 46);
+    ctx.lineTo(4.5, 46);
+    ctx.lineTo(0, 46 + fl * 0.55);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#aab1bc';
+    ctx.beginPath();
+    ctx.roundRect(-12, 38, 24, 10, 4);
+    ctx.fill();
+
+    // pescoço e corpo
+    ctx.fillStyle = C.robotShade;
+    ctx.fillRect(-8, -14, 16, 12);
+    ctx.fillStyle = C.robot;
+    ctx.beginPath();
+    ctx.roundRect(-26, -6, 52, 46, 18);
+    ctx.fill();
+    ctx.fillStyle = C.robotShade;
+    ctx.beginPath();
+    ctx.roundRect(-16, 4, 32, 24, 9);
+    ctx.fill();
+    ctx.fillStyle = talking ? C.orange : '#f0a58f';
+    ctx.beginPath();
+    ctx.arc(0, 16, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Braço levantado vai na frente da cabeça; os outros, atrás.
+    const [left, right] = this.armPoses(g, talking);
+    const raised = g === 'wave' || g === 'cheer';
+    if (!raised) {
+      this.drawArm(-1, left);
+      this.drawArm(1, right);
+    }
+
+    // cabeça
+    ctx.save();
+    ctx.translate(0, -8);
+    ctx.rotate(tilt);
+    const sway = Math.sin(T * 0.2) * 3 + (g === 'cheer' ? Math.sin(T * 0.5) * 5 : 0);
     ctx.strokeStyle = '#aab1bc';
     ctx.lineWidth = 4;
     ctx.beginPath();
-    ctx.moveTo(cx, y - 42);
-    ctx.lineTo(cx + sway, y - 56);
+    ctx.moveTo(0, -64);
+    ctx.lineTo(sway, -80);
     ctx.stroke();
     ctx.fillStyle = C.orange;
     ctx.beginPath();
-    ctx.arc(cx + sway, y - 60, 7, 0, Math.PI * 2);
+    ctx.arc(sway, -86, 8, 0, Math.PI * 2);
     ctx.fill();
 
-    // orelhas
     ctx.fillStyle = '#aab1bc';
     ctx.beginPath();
-    ctx.roundRect(cx - 52, y - 12, 12, 26, 5);
-    ctx.roundRect(cx + 40, y - 12, 12, 26, 5);
+    ctx.roundRect(-51, -46, 12, 26, 5);
+    ctx.roundRect(39, -46, 12, 26, 5);
     ctx.fill();
 
-    // cabeça
-    ctx.fillStyle = '#eef0f3';
+    ctx.fillStyle = C.robot;
     ctx.beginPath();
-    ctx.roundRect(cx - 44, y - 42, 88, 82, 28);
+    ctx.roundRect(-42, -66, 84, 62, 26);
     ctx.fill();
-
-    // visor
     ctx.fillStyle = C.bg;
     ctx.beginPath();
-    ctx.roundRect(cx - 32, y - 28, 64, 36, 14);
+    ctx.roundRect(-31, -56, 62, 34, 13);
     ctx.fill();
 
-    // olhos (piscam de vez em quando)
-    const blink = this.tick % 110 < 5;
-    ctx.fillStyle = C.orange;
-    for (const ex of [-14, 14]) {
-      ctx.beginPath();
-      if (blink) ctx.roundRect(cx + ex - 7, y - 11, 14, 3, 2);
-      else ctx.roundRect(cx + ex - 6, y - 19, 12, 17, 6);
-      ctx.fill();
+    this.drawEyes(n.mood);
+    this.drawMouth(n.mood, talking);
+
+    ctx.fillStyle = 'rgba(228,87,46,0.28)';
+    ctx.beginPath();
+    ctx.arc(-27, -15, 6, 0, Math.PI * 2);
+    ctx.arc(27, -15, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    if (raised) {
+      this.drawArm(-1, left);
+      this.drawArm(1, right);
     }
-
-    // boca: mexe enquanto fala
-    const open = talking ? 3 + Math.abs(Math.sin(this.tick * 0.55)) * 8 : 3;
-    ctx.fillStyle = '#2d313a';
-    ctx.beginPath();
-    ctx.roundRect(cx - 10, y + 22 - open / 2, 20, open, 3);
-    ctx.fill();
-
-    // bochechas
-    ctx.fillStyle = 'rgba(228,87,46,0.25)';
-    ctx.beginPath();
-    ctx.arc(cx - 27, y + 21, 6, 0, Math.PI * 2);
-    ctx.arc(cx + 27, y + 21, 6, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.restore();
   }
 
   // ---------- painel de baixo ----------
 
-  private card(x: number, y: number, w: number, h: number, title: string): void {
+  private card(x: number, y: number, w: number, h: number, title?: string): void {
     const ctx = this.ctx;
     ctx.fillStyle = C.card;
     ctx.strokeStyle = C.border;
@@ -508,6 +710,7 @@ export class Renderer {
     ctx.roundRect(x, y, w, h, 20);
     ctx.fill();
     ctx.stroke();
+    if (!title) return;
     ctx.fillStyle = C.text;
     ctx.font = `700 22px ${FONT}`;
     ctx.textAlign = 'left';
@@ -647,26 +850,141 @@ export class Renderer {
     ctx.textAlign = 'left';
   }
 
-  // ---------- tela de fechamento ----------
+  // ---------- tela final ----------
 
-  private drawOverlay(o: Overlay): void {
+  private drawEnding(e: Ending, say?: Narration): void {
     const ctx = this.ctx;
-    ctx.fillStyle = 'rgba(21,23,28,0.94)';
-    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'alphabetic';
-    const cy = CANVAS_H / 2 - 20 - o.lines.length * 22;
-    ctx.fillStyle = '#ffffff';
-    ctx.font = `800 84px ${FONT}`;
-    ctx.fillText(o.title, CANVAS_W / 2, cy);
-    ctx.fillStyle = '#c9ced6';
-    ctx.font = `500 36px ${FONT}`;
-    o.lines.forEach((l, i) => ctx.fillText(l, CANVAS_W / 2, cy + 80 + i * 52));
-    if (o.small) {
-      ctx.fillStyle = C.orange;
-      ctx.font = `700 30px ${FONT}`;
-      ctx.fillText(o.small, CANVAS_W / 2, cy + 116 + o.lines.length * 52);
+    const show = (delay: number) => easeOut(clamp01((e.k - delay) / 14));
+    const fade = (delay: number, draw: () => void) => {
+      const a = show(delay);
+      if (a <= 0) return;
+      ctx.save();
+      ctx.globalAlpha = a;
+      ctx.translate(0, (1 - a) * 26);
+      draw();
+      ctx.restore();
+    };
+    const count = (v: number) => Math.round(v * easeOut(clamp01((e.k - 30) / 40)));
+
+    this.drawStars(0, 760, 0.22);
+
+    // chão com a plataforma e os foguetes pousados
+    ctx.fillStyle = '#232a38';
+    ctx.fillRect(0, 1268, CANVAS_W, CANVAS_H - 1268);
+    ctx.fillStyle = '#394052';
+    ctx.fillRect(0, 1268, CANVAS_W, 3);
+    this.drawPad(CANVAS_W / 2, 1268, 260);
+    [-80, 0, 80].forEach((dx, i) => {
+      fade(56 + i * 6, () => {
+        this.rocketShape(CANVAS_W / 2 + dx, 1268, 0, 0, 1, i);
+        this.badge(CANVAS_W / 2 + dx, 1190);
+      });
+    });
+
+    if (say) {
+      fade(0, () => {
+        this.drawBit(170, 250, 1.5, say);
+        this.drawBubble(330, CANVAS_W - 40, 205, say, 30);
+      });
     }
+
+    ctx.textAlign = 'center';
+    fade(8, () => {
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `800 104px ${FONT}`;
+      ctx.fillText('Pouso Neural', CANVAS_W / 2, 500);
+    });
+    fade(14, () => {
+      ctx.fillStyle = C.soft;
+      ctx.font = `500 34px ${FONT}`;
+      ctx.fillText(`${e.total} foguetes aprenderam a pousar sozinhos.`, CANVAS_W / 2, 560);
+    });
+
+    const stats: [string, string, string][] = [
+      [`${e.firstLanded} → ${count(e.lastLanded)}`, 'pousos da geração 1', `até a geração ${e.generations}`],
+      [String(count(e.generations)), 'gerações', 'de evolução'],
+      ['0', 'regras de pouso', 'escritas no código'],
+    ];
+    stats.forEach(([big, l1, l2], i) => {
+      fade(22 + i * 6, () => {
+        const x = 40 + i * 340;
+        this.card(x, 610, 320, 180);
+        ctx.textAlign = 'center';
+        ctx.fillStyle = C.orange;
+        ctx.font = `800 62px ${FONT}`;
+        ctx.fillText(big, x + 160, 690);
+        ctx.fillStyle = C.soft;
+        ctx.font = `500 23px ${FONT}`;
+        ctx.fillText(l1, x + 160, 735);
+        ctx.fillText(l2, x + 160, 765);
+      });
+    });
+
+    fade(40, () => {
+      const chips = ['TypeScript', 'Canvas', 'Rede neural', 'Algoritmo genético'];
+      ctx.font = `700 24px ${FONT}`;
+      const widths = chips.map((c) => ctx.measureText(c).width + 44);
+      let x = (CANVAS_W - widths.reduce((a, b) => a + b, 0) - 14 * (chips.length - 1)) / 2;
+      chips.forEach((c, i) => {
+        ctx.fillStyle = C.card;
+        ctx.strokeStyle = C.border;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(x, 818, widths[i], 50, 25);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = C.text;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(c, x + widths[i] / 2, 844);
+        ctx.textBaseline = 'alphabetic';
+        x += widths[i] + 14;
+      });
+    });
+
+    fade(48, () => {
+      this.card(40, 900, 1000, 170);
+      const px = 140;
+      const py = 985;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(px, py, 56, 0, Math.PI * 2);
+      ctx.clip();
+      if (e.photo) {
+        ctx.drawImage(e.photo, px - 72, py - 66, 144, 144);
+      } else {
+        ctx.fillStyle = C.orange;
+        ctx.fillRect(px - 56, py - 56, 112, 112);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `800 40px ${FONT}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('PH', px, py + 2);
+        ctx.textBaseline = 'alphabetic';
+      }
+      ctx.restore();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(px, py, 56, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `800 38px ${FONT}`;
+      ctx.fillText('Pedro Henrique', 222, 975);
+      ctx.fillStyle = C.muted;
+      ctx.font = `500 26px ${FONT}`;
+      ctx.fillText('Dev Full Stack', 222, 1015);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = C.muted;
+      ctx.font = `500 24px ${FONT}`;
+      ctx.fillText('Teste ao vivo no navegador', 1004, 970);
+      ctx.fillStyle = C.orange;
+      ctx.font = `800 30px ${FONT}`;
+      ctx.fillText('link no post', 1004, 1012);
+    });
     ctx.textAlign = 'left';
   }
 }
