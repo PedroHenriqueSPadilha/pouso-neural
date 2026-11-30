@@ -15,13 +15,21 @@ const params = new URLSearchParams(location.search);
 const canvas = document.querySelector<HTMLCanvasElement>('#tela')!;
 const renderer = new Renderer(canvas);
 
+// Dicas que o Bit fala durante o voo. Cada uma confere com o código (sim/ e render/).
 const TIPS = [
-  'Cada foguete decide sozinho, a cada instante: força do motor e para que lado girar.',
-  'O "líder" é o melhor da geração passada, copiado sem nenhuma mudança.',
+  'A cada instante, cada foguete decide sozinho quanta força pôr no motor e para que lado girar.',
+  'O "líder" é o melhor da geração passada, copiado sem nenhuma mudança.', // só vale da geração 2 em diante
   'No painel "Cérebro do líder" dá para ver a rede pensando. Laranja é peso positivo, azul é negativo.',
-  'A plataforma muda de lugar a cada geração, então ninguém consegue decorar o caminho.',
-  'Bater devagar vale mais nota que bater rápido. É assim que eles aprendem a frear.',
+  'A plataforma e o ponto de largada mudam a cada geração, então ninguém consegue decorar o caminho.',
+  'Bater devagar vale mais nota que bater rápido. É o primeiro passo para eles aprenderem a frear.',
+  'A nota de cada foguete é a média de 3 voos em cenários diferentes, para não premiar quem só teve sorte.',
 ];
+const DICA_DO_LIDER = 1;
+
+// "1 de 120 pousou", "5 de 120 pousaram"
+function pousaram(n: number, total: number): string {
+  return `${n} de ${total} ${n === 1 ? 'pousou' : 'pousaram'}`;
+}
 
 function newSeed(): number {
   return Math.floor(Math.random() * 1_000_000);
@@ -31,10 +39,10 @@ function resultLine(t: Trainer): [string, Mood, Gesture] {
   const n = t.count('landed');
   const total = t.rockets.length;
   const rate = n / total;
-  if (n === 0) return [`Geração ${t.generation}: nenhum pousou. Os menos piores vão ter filhos mesmo assim.`, 'sad', 'shrug'];
-  if (rate < 0.3) return [`${n} de ${total} pousaram. Os melhores passam os pesos adiante, com pequenas mutações.`, 'happy', 'explain'];
-  if (rate < 0.7) return [`${n} de ${total} pousaram! A evolução está funcionando.`, 'happy', 'point'];
-  return [`${n} de ${total} pousaram! Ninguém programou isso: eles aprenderam.`, 'happy', 'cheer'];
+  if (n === 0) return [`Geração ${t.generation}: nenhum pousou. Mesmo assim, os de nota mais alta viram os pais da próxima.`, 'sad', 'shrug'];
+  if (rate < 0.3) return [`${pousaram(n, total)}. Os de nota mais alta misturam os pesos e passam adiante, com pequenas mutações.`, 'happy', 'explain'];
+  if (rate < 0.7) return [`${pousaram(n, total)}! A evolução está funcionando.`, 'happy', 'point'];
+  return [`${pousaram(n, total)}! Ninguém programou como pousar: eles aprenderam.`, 'happy', 'cheer'];
 }
 
 // Modo de gravação: o script de vídeo pede um quadro de cada vez.
@@ -156,6 +164,8 @@ function startApp(seed: number): void {
         bit.say(`Geração ${trainer.generation}. Valendo!`, 'surprised', 'point');
       }
     } else if (bit.read(90)) {
+      // Na geração 1 ainda não existe "melhor da geração passada": o líder é só um foguete qualquer.
+      if (tip % TIPS.length === DICA_DO_LIDER && trainer.generation === 1) tip++;
       bit.say(TIPS[tip++ % TIPS.length], 'neutral', 'explain');
     }
   };

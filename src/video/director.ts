@@ -85,7 +85,13 @@ export function* videoScript(t: Trainer, r: Renderer, photo?: CanvasImageSource)
   const first = landed();
   yield* talk(
     c,
-    [first === 0 ? 'Nenhum pousou. Normal: ninguém ensinou nada a eles.' : `Só ${first} pousou, e foi sorte. Ninguém ensinou nada a eles.`, 'sad', 'shrug'],
+    [
+      first === 0
+        ? 'Nenhum pousou. Normal: ninguém ensinou nada a eles.'
+        : `Só ${first} ${first === 1 ? 'pousou' : 'pousaram'}, e foi sorte. Ninguém ensinou nada a eles.`,
+      'sad',
+      'shrug',
+    ],
     { read: 50, steps: REALTIME },
   );
   t.finishGeneration();
@@ -112,10 +118,10 @@ export function* videoScript(t: Trainer, r: Renderer, photo?: CanvasImageSource)
 
   yield* play(c, REALTIME, [
     [`Geração ${t.generation}. Agora repara como eles descem.`, 'neutral', 'point'],
-    ['Freiam lá no alto, se alinham com a plataforma e tocam devagar.', 'happy', 'explain'],
+    ['Eles freiam, se alinham com a plataforma e tocam devagar.', 'happy', 'explain'],
   ], 16);
   const last = landed();
-  yield* talk(c, [`${last} de ${total} na plataforma! E não existe nenhuma regra de pouso no código.`, 'happy', 'cheer'], {
+  yield* talk(c, [`${last} de ${total} na plataforma! E ninguém escreveu no código como pousar: eles só recebem uma nota.`, 'happy', 'cheer'], {
     read: 60,
     steps: REALTIME,
   });

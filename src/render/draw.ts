@@ -1056,13 +1056,13 @@ export class Renderer {
     fade(14, () => {
       ctx.fillStyle = C.soft;
       ctx.font = `500 34px ${FONT}`;
-      ctx.fillText(`${e.total} foguetes aprenderam a pousar sozinhos.`, this.L.w / 2, 560);
+      ctx.fillText(`${e.total} foguetes aprendendo a pousar sozinhos.`, this.L.w / 2, 560);
     });
 
     const stats: [string, string, string][] = [
       [`${e.firstLanded} → ${count(e.lastLanded)}`, 'pousos da geração 1', `até a geração ${e.generations}`],
       [String(count(e.generations)), 'gerações', 'de evolução'],
-      ['0', 'regras de pouso', 'escritas no código'],
+      ['0', 'linhas de código', 'dizendo como pousar'],
     ];
     stats.forEach(([big, l1, l2], i) => {
       fade(22 + i * 6, () => {

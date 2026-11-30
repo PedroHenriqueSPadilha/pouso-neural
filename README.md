@@ -4,7 +4,7 @@ Foguetes que aprendem a pousar sozinhos, direto no navegador.
 
 Cada foguete é controlado por uma rede neural pequena. Na primeira geração os pesos são aleatórios e quase todos explodem. A cada geração, os que chegaram mais perto de um pouso bom viram pais da próxima. Depois de algumas dezenas de gerações, a maioria acerta a plataforma.
 
-Não existe nenhuma regra de pouso no código: os foguetes só recebem uma nota no fim de cada tentativa.
+Ninguém escreveu no código como pousar: os foguetes só recebem uma nota no fim de cada tentativa.
 
 Feito em **TypeScript e Canvas**, sem biblioteca de IA nem de física.
 
