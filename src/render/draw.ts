@@ -64,7 +64,8 @@ function landscapeLayout(w: number): Layout {
   const h = 1080;
   const side = 680;
   const sx0 = w - side;
-  const groundY = 1000;
+  // O chão fica acima da barra de botões, que flutua no rodapé: a plataforma nunca some atrás dela.
+  const groundY = 930;
   const scale = Math.min((sx0 - 60) / 200, (groundY - 20) / 145);
   return {
     mode: 'landscape',
@@ -288,7 +289,7 @@ export class Renderer {
       return;
     }
 
-    this.drawPad(this.sx(t.scenario.padX), L.groundY);
+    this.drawPad(this.sx(t.scenario.padX), L.groundY, PAD_W * L.scale, t.elapsed);
 
     const byStatus = (s: Rocket['status']) => t.rockets.filter((r, i) => i !== 0 && r.status === s);
     for (const r of byStatus('crashed')) this.drawWreck(r, t.elapsed);
@@ -342,9 +343,25 @@ export class Renderer {
     ctx.textAlign = 'left';
   }
 
-  private drawPad(cx: number, groundY: number, w = PAD_W * this.L.scale): void {
+  // Plataforma de pouso. No céu, com tempo: faixas de luz verdes marcam onde pousar,
+  // as luzes dos postes piscam e a placa no chão diz o que é.
+  private drawPad(cx: number, groundY: number, w = PAD_W * this.L.scale, tempo?: number): void {
     const ctx = this.ctx;
     const x = cx - w / 2;
+    if (tempo !== undefined) {
+      const alto = Math.min(260, 36 * this.L.scale);
+      const luz = ctx.createLinearGradient(0, groundY, 0, groundY - alto);
+      luz.addColorStop(0, 'rgba(97, 197, 84, 0.2)');
+      luz.addColorStop(1, 'rgba(97, 197, 84, 0)');
+      ctx.fillStyle = luz;
+      ctx.fillRect(x, groundY - alto, w, alto);
+      const borda = ctx.createLinearGradient(0, groundY, 0, groundY - alto);
+      borda.addColorStop(0, 'rgba(97, 197, 84, 0.75)');
+      borda.addColorStop(1, 'rgba(97, 197, 84, 0)');
+      ctx.fillStyle = borda;
+      ctx.fillRect(x - 2, groundY - alto, 4, alto);
+      ctx.fillRect(x + w - 2, groundY - alto, 4, alto);
+    }
     ctx.fillStyle = '#3a4152';
     ctx.fillRect(x - 6, groundY - 2, w + 12, 16);
     ctx.fillStyle = C.orange;
@@ -354,6 +371,27 @@ export class Renderer {
     ctx.fillStyle = C.green;
     ctx.fillRect(x - 4, groundY - 14, 6, 8);
     ctx.fillRect(x + w - 2, groundY - 14, 6, 8);
+    if (tempo === undefined) return;
+
+    const pisca = 0.55 + 0.45 * Math.sin(tempo * 5);
+    for (const px of [x - 1, x + w + 1]) {
+      ctx.fillStyle = '#5b6478';
+      ctx.fillRect(px - 2, groundY - 34, 4, 22);
+      ctx.fillStyle = `rgba(97, 197, 84, ${0.25 * pisca})`;
+      ctx.beginPath();
+      ctx.arc(px, groundY - 36, 14, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = `rgba(150, 235, 130, ${pisca})`;
+      ctx.beginPath();
+      ctx.arc(px, groundY - 36, 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.save();
+    ctx.font = `700 15px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(130, 220, 115, 0.95)';
+    ctx.fillText('▲ PLATAFORMA DE POUSO', cx, groundY + 30);
+    ctx.restore();
   }
 
   // Desenha o foguete com a base em (px, py).
