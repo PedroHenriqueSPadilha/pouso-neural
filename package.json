@@ -1,0 +1,20 @@
+{
+  "name": "pouso-neural",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Foguetes que aprendem a pousar sozinhos: rede neural + algoritmo genético, em TypeScript e Canvas.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "treinar": "node scripts/treinar.ts",
+    "video": "npm run build && node scripts/gravar-video.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "playwright": "1.62.1",
+    "typescript": "^5.9.0",
+    "vite": "^8.4.0"
+  }
+}

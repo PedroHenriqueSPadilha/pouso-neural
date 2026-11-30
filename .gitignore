@@ -1,0 +1,4 @@
+node_modules
+dist
+video/*.webm
+video/*.mp4

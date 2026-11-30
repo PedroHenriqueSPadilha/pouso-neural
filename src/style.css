@@ -1,0 +1,82 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  min-height: 100vh;
+  background: #15171c;
+  color: #eef0f3;
+  font-family: "Ubuntu Sans", "Inter", "Segoe UI", system-ui, sans-serif;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 14px;
+}
+
+#tela {
+  display: block;
+  height: calc(100vh - 110px);
+  max-width: 100%;
+  aspect-ratio: 1080 / 1350;
+  object-fit: contain;
+  border-radius: 16px;
+}
+
+.controles {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+}
+
+.controles button {
+  font: inherit;
+  font-weight: 700;
+  color: #eef0f3;
+  background: #1e2128;
+  border: 2px solid #2d313a;
+  border-radius: 999px;
+  padding: 8px 16px;
+  cursor: pointer;
+}
+
+.controles button.ativo {
+  background: #e4572e;
+  border-color: #e4572e;
+}
+
+.controles .info {
+  color: #8a919c;
+  margin-left: 8px;
+}
+
+.controles a {
+  color: #eef0f3;
+}
+
+body.video {
+  padding: 0;
+  gap: 0;
+}
+
+body.video #tela {
+  width: 1080px;
+  height: 1350px;
+  border-radius: 0;
+}
+
+body.video .controles {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  #tela {
+    height: auto;
+    width: 100%;
+  }
+}
