@@ -13,6 +13,15 @@ export interface GenerationStats {
   average: number;
 }
 
+// Estado completo, para mandar ao Web Worker do modo Turbo e trazer de volta.
+export interface TrainerState {
+  rngState: number;
+  population: Float64Array[];
+  generation: number;
+  history: GenerationStats[];
+  scenario: Scenario;
+}
+
 export interface Snapshot {
   rngState: number;
   population: Float64Array[];
@@ -152,6 +161,31 @@ export class Trainer {
       historyLength: this.history.length,
       scenario: { ...this.scenario },
     };
+  }
+
+  exportState(): TrainerState {
+    return {
+      rngState: this.rng.state,
+      population: this.population.map((g) => g.slice()),
+      generation: this.generation,
+      history: this.history.map((h) => ({ ...h })),
+      scenario: { ...this.scenario },
+    };
+  }
+
+  importState(s: TrainerState): void {
+    this.rng.state = s.rngState;
+    this.population = s.population.map((g) => g.slice());
+    this.generation = s.generation;
+    this.history = s.history.map((h) => ({ ...h }));
+    this.scenario = { ...s.scenario };
+    this.spawn();
+  }
+
+  static fromState(s: TrainerState): Trainer {
+    const t = new Trainer(0, s.population.length);
+    t.importState(s);
+    return t;
   }
 
   restore(s: Snapshot): void {

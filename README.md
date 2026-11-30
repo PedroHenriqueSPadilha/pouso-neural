@@ -38,6 +38,8 @@ São 112 pesos por foguete.
 3. Os 6 melhores passam para a próxima geração sem mudança (o "líder" na tela é o melhor da geração anterior).
 4. O resto nasce de dois pais escolhidos por torneio, com cruzamento uniforme e mutações pequenas nos pesos.
 
+**O modo Turbo** (`src/sim/worker.ts`) roda o treino num Web Worker. Cada geração leva cerca de 180 ms de cálculo, e na mesma linha de execução da tela isso travava o desenho; no Worker a tela segue a 60 quadros por segundo e só recebe o estado de tempos em tempos.
+
 **A nota** (`Rocket.score`). Pousar na plataforma vale mais que tudo (e sobra de combustível ainda soma). Abaixo disso, em ordem: pousar inteiro fora da plataforma, bater devagar perto dela, bater rápido, sair voando ou ficar pairando até o tempo acabar. Bater devagar valer mais que bater rápido é o que ensina a frear nas primeiras gerações.
 
 ## Treino sem tela

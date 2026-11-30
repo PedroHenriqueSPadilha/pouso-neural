@@ -1,7 +1,7 @@
 import './style.css';
 import { Renderer } from './render/draw.ts';
 import { type Gesture, type Mood, Narrator } from './render/narrator.ts';
-import { Trainer } from './sim/trainer.ts';
+import { Trainer, type TrainerState } from './sim/trainer.ts';
 import { videoScript } from './video/director.ts';
 
 declare global {
@@ -18,7 +18,7 @@ const renderer = new Renderer(canvas);
 const TIPS = [
   'Cada foguete decide sozinho, a cada instante: força do motor e para que lado girar.',
   'O "líder" é o melhor da geração passada, copiado sem nenhuma mudança.',
-  'Lá embaixo dá para ver o cérebro do líder trabalhando. Laranja é peso positivo, azul é negativo.',
+  'No painel "Cérebro do líder" dá para ver a rede pensando. Laranja é peso positivo, azul é negativo.',
   'A plataforma muda de lugar a cada geração, então ninguém consegue decorar o caminho.',
   'Bater devagar vale mais nota que bater rápido. É assim que eles aprendem a frear.',
 ];
@@ -98,23 +98,50 @@ function startApp(seed: number): void {
   const seedLabel = document.querySelector<HTMLSpanElement>('#semente')!;
   seedLabel.textContent = String(seed);
 
+  // Turbo: o treino roda num Web Worker e a tela só recebe o estado de tempos em tempos.
+  let waitingWorker = false;
+  const makeWorker = () => {
+    const w = new Worker(new URL('./sim/worker.ts', import.meta.url), { type: 'module' });
+    w.onmessage = (e: MessageEvent<{ state: TrainerState; final: boolean }>) => {
+      trainer.importState(e.data.state);
+      if (e.data.final) waitingWorker = false;
+    };
+    return w;
+  };
+  let worker = makeWorker();
+
+  const setSpeed = (next: number) => {
+    if (next === 0 && speed !== 0) {
+      worker.postMessage({ type: 'start', state: trainer.exportState() });
+    } else if (next !== 0 && speed === 0) {
+      waitingWorker = true;
+      worker.postMessage({ type: 'stop' });
+    }
+    speed = next;
+    pause = 0;
+  };
+
   document.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      speed = Number(btn.dataset.speed);
+      setSpeed(Number(btn.dataset.speed));
       document.querySelectorAll('[data-speed]').forEach((b) => b.classList.toggle('ativo', b === btn));
     });
   });
   document.querySelector('#reiniciar')!.addEventListener('click', () => {
     const s = newSeed();
+    worker.terminate();
+    worker = makeWorker();
+    waitingWorker = false;
     trainer = new Trainer(s);
     seedLabel.textContent = String(s);
     pause = 0;
     shownGen = 0;
+    if (speed === 0) worker.postMessage({ type: 'start', state: trainer.exportState() });
   });
 
   const narrate = () => {
     if (speed === 0) {
-      bit.say('Modo turbo: uma geração inteira a cada quadro. Acompanha o gráfico lá embaixo!', 'happy', 'point');
+      bit.say('Modo turbo: várias gerações por segundo, sem mostrar o voo. Acompanha o gráfico de pousos!', 'happy', 'point');
     } else if (!trainer.running) {
       bit.say(...resultLine(trainer));
     } else if (trainer.generation !== shownGen) {
@@ -131,8 +158,7 @@ function startApp(seed: number): void {
 
   const loop = () => {
     narrate();
-    if (speed === 0) {
-      trainer.finishGeneration();
+    if (speed === 0 || waitingWorker) {
       renderer.draw(trainer, { timelapse: true, say: bit.frame() });
     } else if (trainer.running) {
       for (let i = 0; i < speed; i++) trainer.step();
