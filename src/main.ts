@@ -1,7 +1,7 @@
 import './style.css';
 import { Renderer } from './render/draw.ts';
 import { type Gesture, type Mood, Narrator } from './render/narrator.ts';
-import { Trainer, type TrainerState } from './sim/trainer.ts';
+import { Trainer, type TrainerState, type TurboProgress } from './sim/trainer.ts';
 import { videoScript } from './video/director.ts';
 
 declare global {
@@ -102,9 +102,13 @@ function startApp(seed: number): void {
   let waitingWorker = false;
   const makeWorker = () => {
     const w = new Worker(new URL('./sim/worker.ts', import.meta.url), { type: 'module' });
-    w.onmessage = (e: MessageEvent<{ state: TrainerState; final: boolean }>) => {
-      trainer.importState(e.data.state);
-      if (e.data.final) waitingWorker = false;
+    w.onmessage = (e: MessageEvent<{ kind: 'progress'; progress: TurboProgress } | { kind: 'final'; state: TrainerState }>) => {
+      if (e.data.kind === 'progress') {
+        if (!waitingWorker) trainer.applyProgress(e.data.progress);
+      } else {
+        trainer.importState(e.data.state);
+        waitingWorker = false;
+      }
     };
     return w;
   };

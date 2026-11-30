@@ -141,6 +141,7 @@ export class Renderer {
   private stars: [number, number, number][] = [];
   private hills: [number, number][][] = [];
   private tick = 0;
+  private backdrop: HTMLCanvasElement | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -167,6 +168,7 @@ export class Renderer {
       this.canvas.width = pxW;
       this.canvas.height = pxH;
     }
+    this.backdrop = null;
     const rng = new Rng(2026);
     this.stars = [];
     const count = Math.round((this.L.w * this.L.h) / 12000);
@@ -220,8 +222,7 @@ export class Renderer {
 
   // ---------- mundo ----------
 
-  private drawStars(top: number, bottom: number, alpha: number): void {
-    const ctx = this.ctx;
+  private drawStars(top: number, bottom: number, alpha: number, ctx = this.ctx): void {
     ctx.fillStyle = `rgba(255,255,255,${alpha})`;
     for (const [x, y, r] of this.stars) {
       if (y < top || y > bottom) continue;
@@ -231,15 +232,29 @@ export class Renderer {
     }
   }
 
+  // O fundo não muda: é pintado uma vez por layout e depois só copiado a cada quadro.
   private drawSky(): void {
+    if (!this.backdrop) this.backdrop = this.paintBackdrop();
     const ctx = this.ctx;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(this.backdrop, 0, 0);
+    ctx.restore();
+  }
+
+  private paintBackdrop(): HTMLCanvasElement {
+    const c = document.createElement('canvas');
+    c.width = this.canvas.width;
+    c.height = this.canvas.height;
+    const ctx = c.getContext('2d')!;
+    ctx.setTransform(this.k, 0, 0, this.k, 0, 0);
     const L = this.L;
     const sky = ctx.createLinearGradient(0, L.worldTop, 0, L.groundY);
     sky.addColorStop(0, '#10141c');
     sky.addColorStop(1, '#1b2130');
     ctx.fillStyle = sky;
     ctx.fillRect(L.worldLeft, L.worldTop, L.worldRight - L.worldLeft, L.groundY - L.worldTop);
-    this.drawStars(this.L.worldTop, this.L.groundY - 160, 0.28);
+    this.drawStars(this.L.worldTop, this.L.groundY - 160, 0.28, ctx);
 
     ['#1d2330', '#232a38'].forEach((color, i) => {
       ctx.fillStyle = color;
@@ -255,6 +270,7 @@ export class Renderer {
     ctx.fillRect(L.worldLeft, L.groundY, L.worldRight - L.worldLeft, L.worldBottom - L.groundY);
     ctx.fillStyle = '#394052';
     ctx.fillRect(L.worldLeft, L.groundY, L.worldRight - L.worldLeft, 3);
+    return c;
   }
 
   private drawWorld(t: Trainer, timelapse: boolean): void {

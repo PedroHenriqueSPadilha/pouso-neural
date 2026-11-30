@@ -22,6 +22,12 @@ export interface TrainerState {
   scenario: Scenario;
 }
 
+export interface TurboProgress {
+  generation: number;
+  history: GenerationStats[]; // só as gerações novas desde a última mensagem
+  leader: Float64Array;
+}
+
 export interface Snapshot {
   rngState: number;
   population: Float64Array[];
@@ -180,6 +186,14 @@ export class Trainer {
     this.history = s.history.map((h) => ({ ...h }));
     this.scenario = { ...s.scenario };
     this.spawn();
+  }
+
+  // Atualização leve do modo Turbo: só o que a tela mostra (geração, gráfico e cérebro do líder).
+  applyProgress(p: TurboProgress): void {
+    this.generation = p.generation;
+    this.history.push(...p.history);
+    this.population[0] = p.leader;
+    this.rockets[0] = new Rocket(p.leader, this.scenario);
   }
 
   static fromState(s: TrainerState): Trainer {
