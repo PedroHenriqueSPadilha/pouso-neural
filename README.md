@@ -52,6 +52,7 @@ npm run treinar -- 7 150    # semente 7, 150 gerações
 
 ```bash
 npm run video               # gera video/pouso-neural.webm
+npm run capa                # gera video/capa.png (a tela final, para usar de capa)
 SEED=11 npm run video       # outra semente (o padrão é 3)
 ```
 

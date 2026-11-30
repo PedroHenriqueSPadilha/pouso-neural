@@ -9,7 +9,8 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "treinar": "node scripts/treinar.ts",
-    "video": "npm run build && node scripts/gravar-video.mjs"
+    "video": "npm run build && node scripts/gravar-video.mjs",
+    "capa": "npm run build && CAPA=1 node scripts/gravar-video.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.19.4",

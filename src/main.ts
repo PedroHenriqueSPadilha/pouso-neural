@@ -7,6 +7,7 @@ import { videoScript } from './video/director.ts';
 declare global {
   interface Window {
     __video?: { frame(): string | null };
+    __capa?: () => string;
   }
 }
 
@@ -46,6 +47,23 @@ async function startVideo(seed: number): Promise<void> {
   const hasPhoto = await photo.decode().then(() => true, () => false);
   const trainer = new Trainer(seed);
   const script = videoScript(trainer, renderer, hasPhoto ? photo : undefined);
+
+  // Capa do vídeo: a tela final completa, com uma fala que puxa o clique.
+  window.__capa = () => {
+    const text = 'Ninguém ensinou esses foguetes a pousar. Eles aprenderam sozinhos!';
+    renderer.draw(trainer, {
+      say: { text, shown: text.length, mood: 'happy', gesture: 'wave' },
+      ending: {
+        k: 400,
+        generations: Number(params.get('ger') ?? 139),
+        firstLanded: 0,
+        lastLanded: Number(params.get('pousos') ?? 84),
+        total: trainer.rockets.length,
+        photo: hasPhoto ? photo : undefined,
+      },
+    });
+    return canvas.toDataURL('image/png');
+  };
   window.__video = {
     frame() {
       if (script.next().done) return null;

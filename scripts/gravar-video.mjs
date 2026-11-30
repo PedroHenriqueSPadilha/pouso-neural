@@ -7,7 +7,7 @@
 //      FFMPEG=/caminho/ffmpeg   (se o ffmpeg não estiver no PATH)
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { extname, join } from 'node:path';
@@ -52,6 +52,21 @@ await once(server, 'listening');
 const { port } = server.address();
 
 mkdirSync('video', { recursive: true });
+const browser = await chromium.launch();
+const page = await browser.newPage({ viewport: { width: 1080, height: 1350 } });
+
+if (process.env.CAPA) {
+  // Só a capa (npm run capa). Não abre o ffmpeg, para não mexer no vídeo.
+  await page.goto(`http://127.0.0.1:${port}/?video=1&seed=${SEED}&ger=${process.env.GER ?? 139}&pousos=${process.env.POUSOS ?? 84}`);
+  await page.waitForFunction(() => window.__capa !== undefined);
+  const png = await page.evaluate(() => window.__capa());
+  await writeFile('video/capa.png', Buffer.from(png.slice(png.indexOf(',') + 1), 'base64'));
+  console.log('Pronto: video/capa.png');
+  await browser.close();
+  server.close();
+  process.exit(0);
+}
+
 const ffmpeg = spawn(
   findFfmpeg(),
   [
@@ -63,8 +78,6 @@ const ffmpeg = spawn(
   { stdio: ['pipe', 'inherit', 'inherit'] },
 );
 
-const browser = await chromium.launch();
-const page = await browser.newPage({ viewport: { width: 1080, height: 1350 } });
 await page.goto(`http://127.0.0.1:${port}/?video=1&seed=${SEED}`);
 await page.waitForFunction(() => window.__video !== undefined);
 
