@@ -17,6 +17,8 @@ npm run dev          # abre a simulação em http://localhost:5173
 
 Na tela dá para mudar a velocidade (1x, 3x, 10x e Turbo) e recomeçar do zero com outra semente. A semente vai na URL (`?seed=7`) e repete o treino igual.
 
+O **Bit**, o robozinho no topo, vai explicando o que está acontecendo. No modo Turbo as gerações passam rápido demais para mostrar o voo, então a tela mostra só o contador e o gráfico.
+
 ## Como funciona
 
 **O foguete.** Física simples em 2D: gravidade, motor principal (empuxo na direção do foguete), propulsores laterais (giro) e combustível limitado. Pousar exige tocar o chão em cima da plataforma, em pé e devagar (até 4 m/s na vertical, 2,5 m/s na horizontal e 17° de inclinação).
